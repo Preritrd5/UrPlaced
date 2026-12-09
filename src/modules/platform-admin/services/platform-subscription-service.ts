@@ -267,7 +267,7 @@ export class PlatformSubscriptionService {
 
       const featuresList = rawFeaturesList;
 
-      const planStatus: PlanStatus = p.status || (p.is_active ? "PUBLISHED" : "ARCHIVED");
+      const planStatus: PlanStatus = p.status || (p.is_active !== false ? "PUBLISHED" : "ARCHIVED");
 
       return {
         id: p.id,
@@ -376,7 +376,7 @@ export class PlatformSubscriptionService {
       rawFeatures.push("Department & Academic Structure");
     }
 
-    const planStatus: PlanStatus = p.status || (p.is_active ? "PUBLISHED" : "ARCHIVED");
+    const planStatus: PlanStatus = p.status || (p.is_active !== false ? "PUBLISHED" : "ARCHIVED");
 
     return {
       id: p.id,

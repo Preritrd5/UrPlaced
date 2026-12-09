@@ -782,4 +782,249 @@ describe("URPLACED — Final College Billing State Machine & Payment Journey Reg
     const res = await getSubscriptionRoute(req);
     expect(res.status).toBe(403);
   });
+
+  // =========================================================================
+  // 16. OPTION C CATALOGUE ISOLATION: EXCLUDES DRAFT & ARCHIVED PLANS
+  // =========================================================================
+  it("16. Option C Isolation: GET /api/placement/subscription excludes DRAFT and ARCHIVED plans from availablePlans", async () => {
+    mockDatabase.subscription_plans = [
+      {
+        id: "starter",
+        name: "Institutional Starter",
+        price_inr: 1,
+        student_limit: 500,
+        staff_limit: 5,
+        status: "DRAFT",
+        is_active: true,
+        billing_interval: "ANNUAL",
+      },
+      {
+        id: "growth",
+        name: "Campus Growth",
+        price_inr: 2,
+        student_limit: 2500,
+        staff_limit: 20,
+        status: "PUBLISHED",
+        is_active: true,
+        billing_interval: "ANNUAL",
+      },
+      {
+        id: "legacy-arch",
+        name: "Legacy Archived",
+        price_inr: 5000,
+        student_limit: 1000,
+        staff_limit: 10,
+        status: "ARCHIVED",
+        is_active: false,
+        billing_interval: "ANNUAL",
+      },
+      {
+        id: "enterprise",
+        name: "University Enterprise",
+        price_inr: 3,
+        student_limit: 10000,
+        staff_limit: 100,
+        status: "PUBLISHED",
+        is_active: true,
+        billing_interval: "MONTHLY",
+      },
+    ];
+
+    const req = new NextRequest("http://localhost:3000/api/placement/subscription");
+    const res = await getSubscriptionRoute(req);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.availablePlans.length).toBe(2);
+    expect(data.availablePlans.map((p: any) => p.id)).toEqual(["growth", "enterprise"]);
+    expect(data.availablePlans[0].taxInr).toBe(0.36);
+    expect(data.availablePlans[0].totalInr).toBe(2.36);
+    expect(data.availablePlans[1].billingInterval).toBe("MONTHLY");
+    expect(data.availablePlans[1].taxInr).toBe(0.54);
+    expect(data.availablePlans[1].totalInr).toBe(3.54);
+  });
+
+  // =========================================================================
+  // 17. PLAN SWITCHING WHILE PENDING_PAYMENT UPDATES INVOICE & CLEARS STALE ORDER
+  // =========================================================================
+  it("17. Switching plans while PENDING_PAYMENT updates pending invoice with exact GST and clears stale razorpay_order_id", async () => {
+    const res1 = await selectPlanRoute(
+      new NextRequest("http://localhost:3000/api/placement/subscription/select-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: "starter" }),
+      })
+    );
+    expect(res1.status).toBe(200);
+
+    // Simulate an abandoned Razorpay order attached to the pending invoice
+    mockDatabase.platform_invoices[0].razorpay_order_id = "order_stale_starter_123";
+
+    const res2 = await selectPlanRoute(
+      new NextRequest("http://localhost:3000/api/placement/subscription/select-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: "enterprise" }),
+      })
+    );
+    const data2 = await res2.json();
+
+    expect(res2.status).toBe(200);
+    expect(data2.success).toBe(true);
+    expect(data2.subscription.planId).toBe("enterprise");
+    expect(data2.subscription.status).toBe("PENDING_PAYMENT");
+    expect(mockDatabase.platform_invoices.length).toBe(1);
+    expect(mockDatabase.platform_invoices[0].amount_inr).toBe(249999);
+    expect(mockDatabase.platform_invoices[0].tax_inr).toBe(44999.82);
+    expect(mockDatabase.platform_invoices[0].razorpay_order_id).toBeNull();
+  });
+
+  // =========================================================================
+  // 18. UPGRADE & DOWNGRADE REJECT DRAFT OR ARCHIVED PLANS
+  // =========================================================================
+  it("18. Rejects upgrading or downgrading to a DRAFT or ARCHIVED plan with HTTP 400", async () => {
+    mockDatabase.college_subscriptions.push({
+      id: "sub-active-guard-01",
+      tenant_id: "tenant-snpsu-01",
+      plan_id: "starter",
+      status: "ACTIVE",
+      start_date: new Date(Date.now() - 30 * 86400000).toISOString(),
+      expiry_date: new Date(Date.now() + 335 * 86400000).toISOString(),
+      renewal_date: new Date(Date.now() + 335 * 86400000).toISOString(),
+    });
+    mockDatabase.subscription_plans.push({
+      id: "draft-tier",
+      name: "Unpublished Draft Tier",
+      price_inr: 399999,
+      student_limit: 20000,
+      staff_limit: 200,
+      status: "DRAFT",
+      is_active: false,
+      version: 1,
+    });
+
+    const upgRes = await upgradePlanRoute(
+      new NextRequest("http://localhost:3000/api/placement/subscription/upgrade", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetPlanId: "draft-tier" }),
+      })
+    );
+    expect(upgRes.status).toBe(400);
+    const upgBody = await upgRes.json();
+    expect(upgBody.error).toContain("Only PUBLISHED plans");
+
+    const downRes = await downgradePlanRoute(
+      new NextRequest("http://localhost:3000/api/placement/subscription/downgrade", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetPlanId: "draft-tier" }),
+      })
+    );
+    expect(downRes.status).toBe(400);
+    const downBody = await downRes.json();
+    expect(downBody.error).toContain("Only PUBLISHED plans");
+  });
+
+  // =========================================================================
+  // 19. COMPLETE E2E OPTION C WORKFLOW (₹1 PLAN -> SELECT -> CREATE ORDER -> VERIFY -> ACTIVE)
+  // =========================================================================
+  it("19. End-to-End Option C Workflow: Select published ₹1 plan -> Create 118 paise order -> Verify payment -> ACTIVE", async () => {
+    mockDatabase.subscription_plans = [
+      {
+        id: "starter",
+        name: "Institutional Starter",
+        price_inr: 1,
+        student_limit: 500,
+        staff_limit: 5,
+        status: "PUBLISHED",
+        is_active: true,
+        version: 1,
+        billing_interval: "ANNUAL",
+      },
+    ];
+
+    // Step 1: Fetch available plans
+    const getRes = await getSubscriptionRoute(new NextRequest("http://localhost:3000/api/placement/subscription"));
+    const getData = await getRes.json();
+    expect(getRes.status).toBe(200);
+    expect(getData.availablePlans).toHaveLength(1);
+    expect(getData.availablePlans[0].totalInr).toBe(1.18);
+
+    // Step 2: Select plan
+    const selRes = await selectPlanRoute(
+      new NextRequest("http://localhost:3000/api/placement/subscription/select-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: getData.availablePlans[0].id }),
+      })
+    );
+    const selData = await selRes.json();
+    expect(selRes.status).toBe(200);
+    expect(selData.invoice.totalInr).toBe(1.18);
+
+    // Step 3: Create Razorpay checkout order (118 paise)
+    const ordRes = await createCheckoutOrderRoute(
+      new NextRequest("http://localhost:3000/api/billing/checkout/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceId: selData.invoice.id }),
+      })
+    );
+    const ordData = await ordRes.json();
+    expect(ordRes.status).toBe(200);
+    expect(ordData.amountPaise).toBe(118);
+
+    // Mock gateway fetch returning exact 118 paise captured
+    (razorpayLib.getRazorpayClient as any).mockReturnValue({
+      orders: {
+        fetch: vi.fn(async (id: string) => ({
+          id,
+          amount: 118,
+          currency: "INR",
+          status: "paid",
+          notes: { invoiceId: selData.invoice.id, tenantId: "tenant-snpsu-01" },
+        })),
+      },
+      payments: {
+        fetch: vi.fn(async (paymentId: string) => ({
+          id: paymentId,
+          order_id: ordData.orderId,
+          amount: 118,
+          currency: "INR",
+          status: "captured",
+          method: "upi",
+        })),
+      },
+    });
+
+    // Step 4: Verify Razorpay checkout signature & capture
+    const paymentId = "pay_e2e_118paise_01";
+    const signature = crypto
+      .createHmac("sha256", TEST_KEY_SECRET)
+      .update(`${ordData.orderId}|${paymentId}`)
+      .digest("hex");
+
+    const verRes = await verifyCheckoutPaymentRoute(
+      new NextRequest("http://localhost:3000/api/billing/checkout/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: ordData.orderId,
+          paymentId,
+          signature,
+        }),
+      })
+    );
+    const verData = await verRes.json();
+    expect(verRes.status).toBe(200);
+    expect(verData.success).toBe(true);
+    expect(verData.status).toBe("ACTIVE");
+
+    // Step 5: Verify final database state
+    const finalSub = mockDatabase.college_subscriptions[0];
+    const finalInv = mockDatabase.platform_invoices[0];
+    expect(finalSub.status).toBe("ACTIVE");
+    expect(finalInv.status).toBe("PAID");
+  });
 });

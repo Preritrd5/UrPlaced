@@ -83,14 +83,45 @@ export interface SubscriptionDetails {
   } | null;
   availablePlans?: Array<{
     id: string;
+    slug?: string;
     name: string;
     description?: string;
+    status?: string;
     priceInr: number;
+    taxInr?: number;
+    totalInr?: number;
+    currency?: string;
     billingInterval?: string;
     studentLimit?: number;
     staffLimit?: number;
     features?: string[];
   }>;
+}
+
+function calculatePlanPricing(basePrice: number) {
+  const cleanBase = Number(basePrice || 0);
+  const gstAmount = Number((cleanBase * 0.18).toFixed(2));
+  const totalAmount = Number((cleanBase + gstAmount).toFixed(2));
+  return { basePrice: cleanBase, gstAmount, totalAmount };
+}
+
+function formatInrAmount(amount: number) {
+  const hasDecimals = Math.round(amount * 100) % 100 !== 0;
+  return amount.toLocaleString("en-IN", {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatBillingInterval(interval?: string) {
+  const normalized = (interval || "ANNUAL").toUpperCase();
+  if (normalized === "MONTHLY") {
+    return { badge: "Monthly Plan", feeLabel: "Monthly Fee", unit: "month", shortUnit: "mo" };
+  }
+  if (normalized === "QUARTERLY") {
+    return { badge: "Quarterly Plan", feeLabel: "Quarterly Fee", unit: "quarter", shortUnit: "qtr" };
+  }
+  return { badge: "Annual Plan", feeLabel: "Annual Fee", unit: "year", shortUnit: "yr" };
 }
 
 export default function CollegeBillingPage() {
@@ -180,6 +211,7 @@ export default function CollegeBillingPage() {
       } else {
         setActionFeedback({ type: "success", text: resData.message });
         toast.success(resData.message || "Subscription plan initialized.");
+        setShowPlanModal(false);
         await fetchSubscription();
       }
     } catch {
@@ -629,94 +661,130 @@ export default function CollegeBillingPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {(data?.availablePlans || []).map((plan) => {
-                const basePrice = plan.priceInr || 0;
-                const gstAmount = Math.round(basePrice * 0.18);
-                const totalAmount = basePrice + gstAmount;
-
-                return (
-                  <Card
-                    key={plan.id}
-                    className="bg-[#F8F7F3] border-[#B8B6AC] shadow-xs rounded-2xl flex flex-col justify-between hover:border-[#5052C9] transition-all"
-                  >
-                    <CardHeader className="pb-3 border-b border-[#B8B6AC]/30">
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#5052C9] font-semibold">
-                        Annual Plan
-                      </div>
-                      <CardTitle className="text-lg font-bold font-heading text-[#24283A]">
-                        {plan.name}
-                      </CardTitle>
-                      <CardDescription className="text-xs text-[#292D40]/70 line-clamp-2">
-                        {plan.description || `Comprehensive placement infrastructure for up to ${plan.studentLimit} students.`}
-                      </CardDescription>
-                    </CardHeader>
-
-                    <CardContent className="p-5 space-y-4 flex-1 flex flex-col justify-between">
-                      <div className="space-y-3">
-                        {/* Price breakdown */}
-                        <div className="p-3.5 rounded-xl bg-[#FBFAF7] border border-[#DDDCD5] space-y-1">
-                          <div className="text-[11px] font-mono text-[#747683] uppercase">Annual Fee</div>
-                          <div className="text-2xl font-extrabold font-heading text-[#5052C9]">
-                            ₹{basePrice.toLocaleString("en-IN")}
-                            <span className="text-xs font-normal text-[#747683]"> /year</span>
-                          </div>
-                          <div className="text-[11px] text-[#747683] font-mono pt-1 border-t border-[#DDDCD5]/60 flex justify-between">
-                            <span>+ 18% GST:</span>
-                            <span>₹{gstAmount.toLocaleString("en-IN")}</span>
-                          </div>
-                          <div className="text-xs font-bold text-[#24283A] font-mono flex justify-between pt-0.5">
-                            <span>Total Payable:</span>
-                            <span>₹{totalAmount.toLocaleString("en-IN")}</span>
-                          </div>
-                        </div>
-
-                        {/* Limits */}
-                        <div className="space-y-1.5 text-xs text-[#24283A]">
-                          <div className="flex items-center gap-2">
-                            <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
-                            <span>Up to <strong>{plan.studentLimit?.toLocaleString("en-IN")}</strong> registered students</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
-                            <span>Up to <strong>{plan.staffLimit}</strong> placement officers &amp; staff</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
-                            <span>Unlimited recruitment drives &amp; rounds</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
-                            <span>AI question banks &amp; mistake remediation</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Select Action */}
-                      <div className="pt-4 border-t border-[#B8B6AC]/20">
-                        {auth.role === "PLACEMENT_HEAD" || auth.isPlatformAdmin ? (
-                          <Button
-                            onClick={() => handleSelectPlan(plan.id)}
-                            disabled={selectingPlanId === plan.id}
-                            className="w-full bg-[#5052C9] hover:bg-[#4345B0] text-white text-xs h-9 font-medium rounded-xl shadow-xs cursor-pointer"
-                          >
-                            {selectingPlanId === plan.id ? (
-                              <span className="flex items-center gap-1.5">
-                                <BrandLoader size="button" /> Initializing Invoice...
-                              </span>
-                            ) : (
-                              <span>Select {plan.name} &amp; Proceed</span>
-                            )}
-                          </Button>
-                        ) : (
-                          <div className="text-[11px] text-amber-800 text-center bg-amber-50 p-2 rounded-lg border border-amber-200">
-                            Only Placement Head can authorize plan selection.
-                          </div>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
+              {(() => {
+                const publishedPlans = (data?.availablePlans || []).filter(
+                  (p) => !p.status || p.status === "PUBLISHED"
                 );
-              })}
+
+                if (publishedPlans.length === 0) {
+                  return (
+                    <Card className="md:col-span-3 bg-[#F8F7F3] border-[#B8B6AC] shadow-xs rounded-2xl">
+                      <CardContent className="p-8 text-center space-y-3">
+                        <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+                          <AlertCircle className="h-5 w-5" />
+                        </div>
+                        <div className="space-y-1 max-w-md mx-auto">
+                          <h3 className="text-sm font-bold font-heading text-[#24283A]">
+                            No Published Institutional Plans Available
+                          </h3>
+                          <p className="text-xs text-[#747683] leading-relaxed">
+                            Institutional subscription tiers are currently awaiting approval and publication by platform administration. Please refresh shortly or contact{" "}
+                            <span className="font-mono font-semibold text-[#5052C9]">urplaced5@gmail.com</span>.
+                          </p>
+                        </div>
+                        <div className="pt-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={fetchSubscription}
+                            className="text-xs h-8 border-[#B8B6AC] cursor-pointer"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Refresh Available Plans
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                }
+
+                return publishedPlans.map((plan) => {
+                  const { basePrice, gstAmount, totalAmount } = calculatePlanPricing(plan.priceInr);
+                  const intervalMeta = formatBillingInterval(plan.billingInterval);
+
+                  return (
+                    <Card
+                      key={plan.id}
+                      className="bg-[#F8F7F3] border-[#B8B6AC] shadow-xs rounded-2xl flex flex-col justify-between hover:border-[#5052C9] transition-all"
+                    >
+                      <CardHeader className="pb-3 border-b border-[#B8B6AC]/30">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[#5052C9] font-semibold">
+                          {intervalMeta.badge}
+                        </div>
+                        <CardTitle className="text-lg font-bold font-heading text-[#24283A]">
+                          {plan.name}
+                        </CardTitle>
+                        <CardDescription className="text-xs text-[#292D40]/70 line-clamp-2">
+                          {plan.description || `Comprehensive placement infrastructure for up to ${plan.studentLimit} students.`}
+                        </CardDescription>
+                      </CardHeader>
+
+                      <CardContent className="p-5 space-y-4 flex-1 flex flex-col justify-between">
+                        <div className="space-y-3">
+                          {/* Price breakdown (exact 2-decimal paise-aligned calculation matching backend invoice) */}
+                          <div className="p-3.5 rounded-xl bg-[#FBFAF7] border border-[#DDDCD5] space-y-1">
+                            <div className="text-[11px] font-mono text-[#747683] uppercase">{intervalMeta.feeLabel}</div>
+                            <div className="text-2xl font-extrabold font-heading text-[#5052C9]">
+                              ₹{formatInrAmount(basePrice)}
+                              <span className="text-xs font-normal text-[#747683]"> /{intervalMeta.unit}</span>
+                            </div>
+                            <div className="text-[11px] text-[#747683] font-mono pt-1 border-t border-[#DDDCD5]/60 flex justify-between">
+                              <span>+ 18% GST:</span>
+                              <span>₹{formatInrAmount(gstAmount)}</span>
+                            </div>
+                            <div className="text-xs font-bold text-[#24283A] font-mono flex justify-between pt-0.5">
+                              <span>Total Payable:</span>
+                              <span>₹{formatInrAmount(totalAmount)}</span>
+                            </div>
+                          </div>
+
+                          {/* Limits */}
+                          <div className="space-y-1.5 text-xs text-[#24283A]">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
+                              <span>Up to <strong>{plan.studentLimit?.toLocaleString("en-IN")}</strong> registered students</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
+                              <span>Up to <strong>{plan.staffLimit}</strong> placement officers &amp; staff</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
+                              <span>Unlimited recruitment drives &amp; rounds</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 text-[#2E8F86] shrink-0" />
+                              <span>AI question banks &amp; mistake remediation</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Select Action */}
+                        <div className="pt-4 border-t border-[#B8B6AC]/20">
+                          {auth.role === "PLACEMENT_HEAD" || auth.isPlatformAdmin ? (
+                            <Button
+                              onClick={() => handleSelectPlan(plan.id)}
+                              disabled={selectingPlanId === plan.id}
+                              className="w-full bg-[#5052C9] hover:bg-[#4345B0] text-white text-xs h-9 font-medium rounded-xl shadow-xs cursor-pointer"
+                            >
+                              {selectingPlanId === plan.id ? (
+                                <span className="flex items-center gap-1.5">
+                                  <BrandLoader size="button" /> Initializing Invoice...
+                                </span>
+                              ) : (
+                                <span>Select {plan.name} &amp; Proceed</span>
+                              )}
+                            </Button>
+                          ) : (
+                            <div className="text-[11px] text-amber-800 text-center bg-amber-50 p-2 rounded-lg border border-amber-200">
+                              Only Placement Head can authorize plan selection.
+                            </div>
+                          )}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                });
+              })()}
             </div>
           </div>
         </div>
@@ -1263,104 +1331,135 @@ export default function CollegeBillingPage() {
                 </button>
               </div>
               <CardDescription className="text-xs text-text-secondary">
-                Upgrade capacity immediately via prorated difference or schedule a downgrade for your next renewal milestone.
+                {isPendingInitialPayment
+                  ? "Switch your selected institutional plan before completing initial checkout. Your pending invoice will be updated automatically."
+                  : "Upgrade capacity immediately via prorated difference or schedule a downgrade for your next renewal milestone."}
               </CardDescription>
             </CardHeader>
 
             <CardContent className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 pr-3 sm:pr-5 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {(data?.availablePlans || []).map((plan) => {
-                  const currentPrice = data.subscription?.priceAnnual || 0;
-                  const isCurrent = plan.id === data.subscription?.planId;
-                  const isUpgrade = plan.priceInr > currentPrice;
-                  const isDowngrade = plan.priceInr < currentPrice;
+                {(data?.availablePlans || [])
+                  .filter((p) => !p.status || p.status === "PUBLISHED")
+                  .map((plan) => {
+                    const currentPrice = Number(data.subscription?.priceAnnual ?? 0);
+                    const isCurrent = plan.id === data.subscription?.planId;
+                    const isUpgrade = !isPendingInitialPayment && plan.priceInr > currentPrice;
+                    const isDowngrade = !isPendingInitialPayment && plan.priceInr < currentPrice;
+                    const { basePrice, gstAmount, totalAmount } = calculatePlanPricing(plan.priceInr);
+                    const intervalMeta = formatBillingInterval(plan.billingInterval);
 
-                  return (
-                    <div
-                      key={plan.id}
-                      className={`p-4 rounded-xl border flex flex-col justify-between ${
-                        isCurrent
-                          ? "border-[#5052C9] bg-white ring-2 ring-[#5052C9]/20 shadow-xs"
-                          : "border-[#DDDCD5] bg-white hover:border-[#B8B6AC]"
-                      }`}
-                    >
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-sm text-[#24283A]">{plan.name}</span>
+                    return (
+                      <div
+                        key={plan.id}
+                        className={`p-4 rounded-xl border flex flex-col justify-between ${
+                          isCurrent
+                            ? "border-[#5052C9] bg-white ring-2 ring-[#5052C9]/20 shadow-xs"
+                            : "border-[#DDDCD5] bg-white hover:border-[#B8B6AC]"
+                        }`}
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-sm text-[#24283A]">{plan.name}</span>
+                            {isCurrent ? (
+                              <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[9px] font-mono">
+                                Current
+                              </Badge>
+                            ) : isPendingInitialPayment ? (
+                              <Badge className="bg-indigo-100 text-indigo-800 border-indigo-300 text-[9px] font-mono">
+                                Available
+                              </Badge>
+                            ) : isUpgrade ? (
+                              <Badge className="bg-blue-100 text-blue-800 border-blue-300 text-[9px] font-mono">
+                                Upgrade
+                              </Badge>
+                            ) : isDowngrade ? (
+                              <Badge className="bg-stone-100 text-stone-800 border-stone-300 text-[9px] font-mono">
+                                Downgrade
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-stone-100 text-stone-800 border-stone-300 text-[9px] font-mono">
+                                Alternate Tier
+                              </Badge>
+                            )}
+                          </div>
+
+                          <div>
+                            <div className="text-xl font-extrabold font-heading text-[#5052C9]">
+                              ₹{formatInrAmount(basePrice)}
+                              <span className="text-[10px] font-normal text-[#747683]">/{intervalMeta.shortUnit}</span>
+                            </div>
+                            <div className="text-[10px] text-[#747683] font-mono">
+                              + 18% GST: ₹{formatInrAmount(gstAmount)} &bull; Total: ₹{formatInrAmount(totalAmount)}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1 text-xs text-[#24283A] pt-2 border-t border-[#DDDCD5]/60">
+                            <div className="flex items-center gap-1.5">
+                              <CheckCircle2 className="h-3.5 w-3.5 text-[#2E8F86] shrink-0" />
+                              <span>Up to <strong>{plan.studentLimit?.toLocaleString("en-IN")}</strong> students</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <CheckCircle2 className="h-3.5 w-3.5 text-[#2E8F86] shrink-0" />
+                              <span>Up to <strong>{plan.staffLimit}</strong> staff members</span>
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] text-[#747683] leading-relaxed">
+                            {isCurrent
+                              ? "Your currently selected institutional tier."
+                              : isPendingInitialPayment
+                              ? "Updates your pending initial subscription and commercial invoice prior to checkout."
+                              : isUpgrade
+                              ? "Immediate capacity increase. You will only pay the prorated difference for remaining days."
+                              : "Scheduled for next renewal. Current higher capacity remains active until this billing cycle ends."}
+                          </p>
+                        </div>
+
+                        <div className="pt-3 mt-3 border-t border-[#DDDCD5]/60">
                           {isCurrent ? (
-                            <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[9px] font-mono">
-                              Current
-                            </Badge>
+                            <Button size="sm" disabled className="w-full text-xs h-8 opacity-60">
+                              Current Plan
+                            </Button>
+                          ) : isPendingInitialPayment ? (
+                            <Button
+                              size="sm"
+                              disabled={selectingPlanId === plan.id}
+                              onClick={() => handleSelectPlan(plan.id)}
+                              className="w-full text-xs h-8 bg-[#5052C9] hover:bg-[#4345B0] text-white cursor-pointer"
+                            >
+                              {selectingPlanId === plan.id ? (
+                                <span className="flex items-center gap-1.5">
+                                  <BrandLoader size="button" /> Switching...
+                                </span>
+                              ) : (
+                                <span>Switch to {plan.name}</span>
+                              )}
+                            </Button>
                           ) : isUpgrade ? (
-                            <Badge className="bg-blue-100 text-blue-800 border-blue-300 text-[9px] font-mono">
-                              Upgrade
-                            </Badge>
+                            <Button
+                              size="sm"
+                              disabled={planActionLoading}
+                              onClick={() => handleUpgradePlan(plan.id)}
+                              className="w-full text-xs h-8 bg-[#5052C9] hover:bg-[#4345B0] text-white cursor-pointer"
+                            >
+                              <TrendingUp className="h-3.5 w-3.5 mr-1" /> Upgrade (Prorated)
+                            </Button>
                           ) : (
-                            <Badge className="bg-stone-100 text-stone-800 border-stone-300 text-[9px] font-mono">
-                              Downgrade
-                            </Badge>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={planActionLoading}
+                              onClick={() => handleDowngradePlan(plan.id)}
+                              className="w-full text-xs h-8 border-stone-300 text-stone-700 hover:bg-stone-50 cursor-pointer"
+                            >
+                              <TrendingDown className="h-3.5 w-3.5 mr-1" /> Schedule Downgrade
+                            </Button>
                           )}
                         </div>
-
-                        <div>
-                          <div className="text-xl font-extrabold font-heading text-[#5052C9]">
-                            ₹{plan.priceInr.toLocaleString("en-IN")}
-                            <span className="text-[10px] font-normal text-[#747683]">/yr</span>
-                          </div>
-                          <div className="text-[10px] text-[#747683] font-mono">
-                            + 18% GST: ₹{Math.round(plan.priceInr * 0.18).toLocaleString("en-IN")}
-                          </div>
-                        </div>
-
-                        <div className="space-y-1 text-xs text-[#24283A] pt-2 border-t border-[#DDDCD5]/60">
-                          <div className="flex items-center gap-1.5">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[#2E8F86] shrink-0" />
-                            <span>Up to <strong>{plan.studentLimit?.toLocaleString()}</strong> students</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[#2E8F86] shrink-0" />
-                            <span>Up to <strong>{plan.staffLimit}</strong> staff members</span>
-                          </div>
-                        </div>
-
-                        <p className="text-[11px] text-[#747683] leading-relaxed">
-                          {isCurrent
-                            ? "Your currently active institutional tier."
-                            : isUpgrade
-                            ? "Immediate capacity increase. You will only pay the prorated difference for remaining days."
-                            : "Scheduled for next renewal. Current higher capacity remains active until this billing cycle ends."}
-                        </p>
                       </div>
-
-                      <div className="pt-3 mt-3 border-t border-[#DDDCD5]/60">
-                        {isCurrent ? (
-                          <Button size="sm" disabled className="w-full text-xs h-8 opacity-60">
-                            Current Plan
-                          </Button>
-                        ) : isUpgrade ? (
-                          <Button
-                            size="sm"
-                            disabled={planActionLoading}
-                            onClick={() => handleUpgradePlan(plan.id)}
-                            className="w-full text-xs h-8 bg-[#5052C9] hover:bg-[#4345B0] text-white cursor-pointer"
-                          >
-                            <TrendingUp className="h-3.5 w-3.5 mr-1" /> Upgrade (Prorated)
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={planActionLoading}
-                            onClick={() => handleDowngradePlan(plan.id)}
-                            className="w-full text-xs h-8 border-stone-300 text-stone-700 hover:bg-stone-50 cursor-pointer"
-                          >
-                            <TrendingDown className="h-3.5 w-3.5 mr-1" /> Schedule Downgrade
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </div>
 
               <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 space-y-1">

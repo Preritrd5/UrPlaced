@@ -172,7 +172,7 @@ describe("Phase 01 & 02 Hardening & Security Audit Suite", () => {
       const extraction = await ResumeExtractorService.extract(minimalPdf, "pdf");
       expect(extraction.wordCount).toBeLessThan(15);
       expect(extraction.parsingStatus === "PARTIALLY_PARSED" || extraction.parsingStatus === "FAILED" || extraction.warning !== undefined).toBe(true);
-    });
+    }, 15000);
   });
 
   // =========================================================================

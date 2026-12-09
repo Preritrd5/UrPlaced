@@ -36,7 +36,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result);
   } catch (error: any) {
     const msg = error.message || "Failed to schedule downgrade";
-    const status = msg.includes("UNAUTHORIZED") ? 401 : 500;
+    const status = msg.includes("UNAUTHORIZED")
+      ? 401
+      : msg.includes("does not exist") || msg.includes("not found")
+      ? 404
+      : msg.includes("Only PUBLISHED plans")
+      ? 400
+      : 500;
     return NextResponse.json({ error: msg }, { status });
   }
 }

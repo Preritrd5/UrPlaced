@@ -203,7 +203,7 @@ export async function GET(request: NextRequest) {
     // Option C / Workflow A: If college has preassigned plan in PENDING_PAYMENT but no invoice exists yet,
     // automatically generate the initial invoice so the Placement Head can immediately Pay Now!
     if (!invoiceData && sub && sub.status === "PENDING_PAYMENT" && plan) {
-      const amountInr = Number(plan.price_inr || 129999);
+      const amountInr = Number(plan.price_inr ?? 129999);
       const taxInr = Number((amountInr * 0.18).toFixed(2));
       const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -244,15 +244,32 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Query published plans available for selection (Option C)
+    // Query published plans available for selection (Option C & plan switching)
+    // Strictly exclude DRAFT and ARCHIVED plans so colleges only see purchasable PUBLISHED tiers.
     let publishedPlans: any[] = [];
     const { data: plansData } = await admin
       .from("subscription_plans")
-      .select("id, name, description, price_inr, student_limit, staff_limit, features")
+      .select("*")
       .order("price_inr", { ascending: true });
 
     if (plansData) {
-      publishedPlans = plansData;
+      publishedPlans = plansData
+        .filter((p: any) => {
+          const effectiveStatus = p.status
+            ? String(p.status).toUpperCase()
+            : p.is_active !== false
+            ? "PUBLISHED"
+            : "ARCHIVED";
+          return effectiveStatus === "PUBLISHED";
+        })
+        .sort((a: any, b: any) => {
+          const orderA = Number(a.display_order || 0);
+          const orderB = Number(b.display_order || 0);
+          if (orderA > 0 && orderB > 0 && orderA !== orderB) {
+            return orderA - orderB;
+          }
+          return Number(a.price_inr ?? 0) - Number(b.price_inr ?? 0);
+        });
     }
 
     return NextResponse.json({
@@ -279,23 +296,41 @@ export async function GET(request: NextRequest) {
             staffSeatLimit: sub.staff_seat_limit || 20,
             planId: sub.plan_id,
             planName: plan?.name || sub.plan_id,
-            priceAnnual: plan?.price_inr || null,
+            priceAnnual:
+              plan?.price_inr !== undefined && plan?.price_inr !== null ? Number(plan.price_inr) : null,
+            billingInterval: plan?.billing_interval || plan?.billing_cycle || "ANNUAL",
             features: plan?.features || [],
             pendingPlanId: (sub as any).pending_plan_id || null,
             pendingPlanVersion: (sub as any).pending_plan_version || null,
           }
         : null,
       invoice: invoiceData,
-      availablePlans: (publishedPlans || []).map((p: any) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        priceInr: Number(p.price_inr),
-        billingInterval: p.billing_interval,
-        studentLimit: p.student_limit,
-        staffLimit: p.staff_limit,
-        features: p.features || [],
-      })),
+      availablePlans: (publishedPlans || []).map((p: any) => {
+        const priceInr = Number(p.price_inr ?? p.priceInr ?? 0);
+        const taxInr = Number((priceInr * 0.18).toFixed(2));
+        const totalInr = Number((priceInr + taxInr).toFixed(2));
+        const effectiveStatus = p.status
+          ? String(p.status).toUpperCase()
+          : p.is_active !== false
+          ? "PUBLISHED"
+          : "ARCHIVED";
+
+        return {
+          id: p.id,
+          slug: p.slug || p.id,
+          name: p.name,
+          description: p.description,
+          status: effectiveStatus,
+          priceInr,
+          taxInr,
+          totalInr,
+          currency: p.currency || "INR",
+          billingInterval: p.billing_interval || p.billing_cycle || "ANNUAL",
+          studentLimit: Number(p.limits?.max_students ?? p.student_limit ?? 1000),
+          staffLimit: Number(p.limits?.max_staff ?? p.staff_limit ?? 10),
+          features: Array.isArray(p.features) ? p.features : [],
+        };
+      }),
     });
   } catch (error: any) {
     if (error.message === "UNAUTHORIZED") {

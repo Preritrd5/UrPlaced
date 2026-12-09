@@ -376,7 +376,7 @@ export default function PlatformSubscriptionsPage() {
   }
 
   // Submit Edit Plan
-  async function handleSaveEditedPlan(e: React.FormEvent) {
+  async function handleSaveEditedPlan(e: React.FormEvent, publishAfterSave = false) {
     e.preventDefault();
     if (!editingPlan) return;
     setActionLoading(true);
@@ -405,14 +405,36 @@ export default function PlatformSubscriptionsPage() {
       const data = await res.json();
       if (!res.ok) {
         setFeedback({ type: "error", text: data.error || "Failed to update plan." });
+        return;
+      }
+
+      if (publishAfterSave && editingPlan.status === "DRAFT") {
+        const pubRes = await fetch(`/api/preritrd/subscriptions/plans/${editingPlan.id}/publish`, {
+          method: "POST",
+        });
+        const pubData = await pubRes.json();
+        if (!pubRes.ok) {
+          setFeedback({
+            type: "error",
+            text: pubData.error || `Plan '${planForm.name}' was saved, but publishing failed.`,
+          });
+          setEditingPlan(null);
+          await fetchData();
+          return;
+        }
+        setFeedback({
+          type: "success",
+          text: `Plan '${planForm.name}' saved and PUBLISHED (v${data.plan.version}). It is now available for colleges to select and purchase.`,
+        });
       } else {
         setFeedback({
           type: "success",
           text: `Plan '${planForm.name}' updated successfully to Version v${data.plan.version}. Existing subscribers retain their frozen snapshot.`,
         });
-        setEditingPlan(null);
-        await fetchData();
       }
+
+      setEditingPlan(null);
+      await fetchData();
     } catch {
       setFeedback({ type: "error", text: "Network error updating plan." });
     } finally {
@@ -1613,8 +1635,21 @@ export default function PlatformSubscriptionsPage() {
               </button>
             </CardHeader>
 
-            <form onSubmit={handleSaveEditedPlan} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+            <form onSubmit={(e) => handleSaveEditedPlan(e, false)} className="flex flex-col flex-1 min-h-0 overflow-hidden">
               <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pr-3 sm:pr-5 space-y-6 pb-8">
+              {/* Draft Notice */}
+              {editingPlan.status === "DRAFT" && (
+                <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2.5">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <span className="font-bold">Draft Plan Status:</span>
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      This plan is currently in <strong>DRAFT</strong> status and is hidden from colleges during onboarding and billing plan selection. Use <strong>Save &amp; Publish</strong> below to make it live for purchase.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Version Bump Warning */}
               {editingPlan.status === "PUBLISHED" && (
                 <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2.5">
@@ -1907,15 +1942,30 @@ export default function PlatformSubscriptionsPage() {
                 </Button>
                 <Button
                   type="submit"
+                  variant={editingPlan.status === "DRAFT" ? "outline" : "primary"}
                   disabled={actionLoading}
-                  className="bg-primary hover:bg-[var(--color-primary-hover)] text-white text-xs h-9 px-5"
+                  className={
+                    editingPlan.status === "DRAFT"
+                      ? "border-border text-xs h-9 px-4"
+                      : "bg-primary hover:bg-[var(--color-primary-hover)] text-white text-xs h-9 px-5"
+                  }
                 >
                   {actionLoading
                     ? "Updating..."
                     : editingPlan.status === "PUBLISHED"
                     ? "Save Changes & Increment Version"
-                    : "Save Changes"}
+                    : "Save Draft"}
                 </Button>
+                {editingPlan.status === "DRAFT" && (
+                  <Button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={(e) => handleSaveEditedPlan(e as any, true)}
+                    className="bg-secondary hover:bg-[var(--color-secondary-hover)] text-white text-xs h-9 px-5 gap-1.5"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" /> Save &amp; Publish
+                  </Button>
+                )}
               </div>
             </form>
           </Card>

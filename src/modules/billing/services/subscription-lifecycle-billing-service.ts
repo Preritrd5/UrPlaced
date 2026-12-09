@@ -45,6 +45,12 @@ export class SubscriptionLifecycleBillingService {
       throw new Error("Specified plan catalogue item does not exist.");
     }
 
+    if (targetPlan.status && String(targetPlan.status).toUpperCase() !== "PUBLISHED") {
+      throw new Error(
+        `Cannot upgrade to plan '${targetPlan.name}': Only PUBLISHED plans are available for purchase (current status: ${targetPlan.status}).`
+      );
+    }
+
     const currentPriceInr = Number(currentPlan.priceInr || 0);
     const targetPriceInr = Number(targetPlan.priceInr || 0);
     const currentPricePaise = Math.round(currentPriceInr * 100);
@@ -232,6 +238,12 @@ export class SubscriptionLifecycleBillingService {
     const targetPlan = await PlatformSubscriptionService.getPlanById(targetPlanId, admin);
     if (!targetPlan) {
       throw new Error("Specified downgrade plan does not exist.");
+    }
+
+    if (targetPlan.status && String(targetPlan.status).toUpperCase() !== "PUBLISHED") {
+      throw new Error(
+        `Cannot downgrade to plan '${targetPlan.name}': Only PUBLISHED plans are available for scheduling (current status: ${targetPlan.status}).`
+      );
     }
 
     const effectiveDate = sub.renewal_date || sub.expiry_date;

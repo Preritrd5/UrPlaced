@@ -27,7 +27,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, quote });
   } catch (error: any) {
     const msg = error.message || "Failed to calculate upgrade quote";
-    const status = msg.includes("UNAUTHORIZED") ? 401 : msg.includes("downgrade") ? 400 : 500;
+    const status = msg.includes("UNAUTHORIZED")
+      ? 401
+      : msg.includes("does not exist")
+      ? 404
+      : msg.includes("Only PUBLISHED plans") ||
+        msg.includes("Only ACTIVE subscriptions") ||
+        msg.includes("downgrade")
+      ? 400
+      : 500;
     return NextResponse.json({ error: msg }, { status });
   }
 }
@@ -64,7 +72,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result);
   } catch (error: any) {
     const msg = error.message || "Failed to initiate upgrade";
-    const status = msg.includes("UNAUTHORIZED") ? 401 : 500;
+    const status = msg.includes("UNAUTHORIZED")
+      ? 401
+      : msg.includes("does not exist")
+      ? 404
+      : msg.includes("Only PUBLISHED plans") ||
+        msg.includes("Only ACTIVE subscriptions") ||
+        msg.includes("downgrade")
+      ? 400
+      : 500;
     return NextResponse.json({ error: msg }, { status });
   }
 }

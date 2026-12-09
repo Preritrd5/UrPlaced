@@ -94,11 +94,8 @@ export default function RegisterCollegePage() {
         const data = await res.json();
         if (isMounted && data.success && Array.isArray(data.plans) && data.plans.length > 0) {
           const published = data.plans
-            .filter(
-              (p: any) =>
-                p.status === "PUBLISHED" ||
-                p.status === undefined ||
-                p.isActive !== false
+            .filter((p: any) =>
+              p.status ? String(p.status).toUpperCase() === "PUBLISHED" : p.isActive !== false
             )
             .map((p: any) => ({
               id: p.id,

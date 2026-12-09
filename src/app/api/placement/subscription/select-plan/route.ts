@@ -77,7 +77,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const effectiveStatus = rawPlan.status || (rawPlan.is_active !== false ? "PUBLISHED" : "ARCHIVED");
+    const effectiveStatus = rawPlan.status
+      ? String(rawPlan.status).toUpperCase()
+      : rawPlan.is_active !== false
+      ? "PUBLISHED"
+      : "ARCHIVED";
 
     if (effectiveStatus !== "PUBLISHED") {
       return NextResponse.json(
@@ -146,6 +150,14 @@ export async function POST(request: NextRequest) {
     // 3. Freeze entitlements snapshot from target plan
     const snapshot = PlatformSubscriptionService.createSnapshot(targetPlan);
 
+    const intervalDays =
+      String(targetPlan.billingInterval).toUpperCase() === "MONTHLY"
+        ? 30
+        : String(targetPlan.billingInterval).toUpperCase() === "QUARTERLY"
+        ? 90
+        : 365;
+    const periodExpiryIso = new Date(Date.now() + intervalDays * 24 * 60 * 60 * 1000).toISOString();
+
     let subscription: any;
     if (existingSub) {
       // Update existing pending subscription
@@ -153,10 +165,13 @@ export async function POST(request: NextRequest) {
         plan_id: targetPlan.id,
         plan_version: targetPlan.version || 1,
         entitlements_snapshot: snapshot,
+        status: "PENDING_PAYMENT",
         student_seat_limit: Number(targetPlan.student_limit || 1000),
         staff_seat_limit: Number(
           targetPlan.staff_limit || (targetPlan.id === "enterprise" ? 100 : targetPlan.id === "growth" ? 25 : 5)
         ),
+        expiry_date: periodExpiryIso,
+        renewal_date: periodExpiryIso,
         updated_at: new Date().toISOString(),
       };
 
@@ -203,8 +218,8 @@ export async function POST(request: NextRequest) {
         ),
         entitlements_snapshot: snapshot,
         start_date: new Date().toISOString(),
-        expiry_date: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        renewal_date: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+        expiry_date: periodExpiryIso,
+        renewal_date: periodExpiryIso,
       };
 
       const { data: newSub, error: insertErr } = await admin
@@ -264,7 +279,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 4. Update or generate matching initial invoice in PENDING status
-    const planPrice = Number(targetPlan.price_inr);
+    const planPrice = Number(targetPlan.priceInr ?? targetPlan.price_inr ?? 0);
     const taxPrice = Number((planPrice * 0.18).toFixed(2));
 
     const { data: existingInvoice } = await admin
@@ -278,18 +293,37 @@ export async function POST(request: NextRequest) {
 
     let invoice: any;
     if (existingInvoice) {
-      const { data: updatedInv, error: invUpdateErr } = await admin
+      let { data: updatedInv, error: invUpdateErr } = await admin
         .from("platform_invoices")
         .update({
           subscription_id: subscription.id,
           amount_inr: planPrice,
           tax_inr: taxPrice,
-          notes: `Updated registration invoice for plan: ${targetPlan.name}`,
+          razorpay_order_id: null,
+          notes: `Initial registration invoice for plan: ${targetPlan.name}`,
           updated_at: new Date().toISOString(),
         })
         .eq("id", existingInvoice.id)
         .select()
         .single();
+
+      if (invUpdateErr) {
+        // Fallback for base schema without razorpay_order_id column
+        const fallbackUpdate = await admin
+          .from("platform_invoices")
+          .update({
+            subscription_id: subscription.id,
+            amount_inr: planPrice,
+            tax_inr: taxPrice,
+            notes: `Initial registration invoice for plan: ${targetPlan.name}`,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", existingInvoice.id)
+          .select()
+          .single();
+        updatedInv = fallbackUpdate.data;
+        invUpdateErr = fallbackUpdate.error;
+      }
 
       if (invUpdateErr) {
         throw new Error(`Failed to update invoice: ${invUpdateErr.message}`);
