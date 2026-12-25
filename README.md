@@ -660,3 +660,7 @@ UrPlaced is proprietary software. All rights reserved. Unauthorized reproduction
 <div align="center">
   <sub>Engineered with precision for institutions, placement leaders, and aspiring candidates.</sub>
 </div>
+
+## Project case study
+
+For additional project context, see the [UrPlaced case study](https://preritrd.vercel.app/projects/urplaced) in Prerit R Deyagond's developer portfolio.
